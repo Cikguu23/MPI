@@ -1,0 +1,850 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+
+// =============================================================
+//  PREVIEW (MOCK) – Aplikasi Multimedia Pembelajaran Interaktif
+//  Fitur yang didemokan:
+//  - Login sederhana (mock)
+//  - Daftar Ujian (Quiz List)
+//  - Mulai ujian: acak 10 dari N soal, acak opsi per soal
+//  - Timer hitung mundur, autosubmit saat waktu habis
+//  - Simpan jawaban per soal, navigasi berikutnya/sebelumnya
+//  - Hasil & pembahasan (jika diizinkan)
+//  - Pratinjau media (gambar & video MP4)
+// =============================================================
+
+// ======================= UTILITIES ===========================
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function sample(arr, k) {
+  return shuffle(arr).slice(0, k);
+}
+
+function useTimer(deadlineMs, onEnd) {
+  const [remaining, setRemaining] = useState(Math.max(0, deadlineMs - Date.now()));
+  useEffect(() => {
+    const id = setInterval(() => {
+      const r = Math.max(0, deadlineMs - Date.now());
+      setRemaining(r);
+      if (r <= 0) {
+        clearInterval(id);
+        onEnd && onEnd();
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [deadlineMs]);
+  const secs = Math.floor(remaining / 1000);
+  const mm = Math.floor(secs / 60);
+  const ss = secs % 60;
+  return { mm, ss, total: secs };
+}
+
+// ==================== MOCK DATA (DEMO) =======================
+const MOCK_USER = { id: 7, name: "Siswa Demo", role: "student" };
+
+const MOCK_QUIZZES = [
+  {
+    id: 101,
+    title: "Matematika – Bilangan Cacah s.d. 10.000",
+    subject: "Matematika",
+    duration_minutes: 5,
+    show_answer_key: true,
+    // bank soal > 10
+    questions: [
+      {
+        id: 1,
+        type: "mcq",
+        text: "Nilai tempat angka 7 pada bilangan 7.531 adalah…",
+        explanation: "7 berada di ribuan.",
+        options: [
+          { id: 11, text: "Satuan", correct: false },
+          { id: 12, text: "Puluhan", correct: false },
+          { id: 13, text: "Ratusan", correct: false },
+          { id: 14, text: "Ribuan", correct: true },
+        ],
+      },
+      {
+        id: 2,
+        type: "mcq",
+        text: "Bilangan yang tepat untuk melengkapi 3.4__ adalah 5 agar menjadi 3.45_.",
+        explanation: "Untuk menjadi 3.45_, angka di puluhan harus 5.",
+        options: [
+          { id: 21, text: "0", correct: false },
+          { id: 22, text: "5", correct: true },
+          { id: 23, text: "7", correct: false },
+          { id: 24, text: "9", correct: false },
+        ],
+      },
+      {
+        id: 3,
+        type: "mcq",
+        text: "Manakah yang lebih besar?",
+        media_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/1/13/Greater-than.svg/480px-Greater-than.svg.png",
+        explanation: "8.902 > 8.290 karena perbandingan dimulai dari ribuan → ratusan.",
+        options: [
+          { id: 31, text: "8.902", correct: true },
+          { id: 32, text: "8.290", correct: false },
+          { id: 33, text: "Sama besar", correct: false },
+          { id: 34, text: "Tidak dapat ditentukan", correct: false },
+        ],
+      },
+      {
+        id: 4,
+        type: "mcq",
+        text: "Hasil 2.345 + 1.230 adalah…",
+        explanation: "2.345 + 1.230 = 3.575.",
+        options: [
+          { id: 41, text: "3.475", correct: false },
+          { id: 42, text: "3.575", correct: true },
+          { id: 43, text: "3.585", correct: false },
+          { id: 44, text: "3.735", correct: false },
+        ],
+      },
+      {
+        id: 5,
+        type: "mcq",
+        text: "Hasil 4.000 − 875 adalah…",
+        explanation: "4.000 − 875 = 3.125.",
+        options: [
+          { id: 51, text: "3.125", correct: true },
+          { id: 52, text: "3.135", correct: false },
+          { id: 53, text: "3.145", correct: false },
+          { id: 54, text: "3.225", correct: false },
+        ],
+      },
+      {
+        id: 6,
+        type: "mcq",
+        text: "Hasil 36 × 7 adalah…",
+        explanation: "36 × 7 = 252.",
+        options: [
+          { id: 61, text: "252", correct: true },
+          { id: 62, text: "246", correct: false },
+          { id: 63, text: "256", correct: false },
+          { id: 64, text: "262", correct: false },
+        ],
+      },
+      {
+        id: 7,
+        type: "mcq",
+        text: "Hasil 144 ÷ 12 adalah…",
+        explanation: "144 ÷ 12 = 12.",
+        options: [
+          { id: 71, text: "10", correct: false },
+          { id: 72, text: "11", correct: false },
+          { id: 73, text: "12", correct: true },
+          { id: 74, text: "13", correct: false },
+        ],
+      },
+      {
+        id: 8,
+        type: "mcq",
+        text: "Faktor dari 18 yang BUKAN kelipatan 3 adalah…",
+        explanation: "Faktor 18: 1,2,3,6,9,18. Yang bukan kelipatan 3: 1 dan 2.",
+        options: [
+          { id: 81, text: "6", correct: false },
+          { id: 82, text: "9", correct: false },
+          { id: 83, text: "2", correct: true },
+          { id: 84, text: "18", correct: false },
+        ],
+      },
+      {
+        id: 9,
+        type: "mcq",
+        text: "Kelipatan persekutuan terkecil (KPK) dari 4 dan 6 adalah…",
+        explanation: "KPK(4,6) = 12.",
+        options: [
+          { id: 91, text: "6", correct: false },
+          { id: 92, text: "8", correct: false },
+          { id: 93, text: "10", correct: false },
+          { id: 94, text: "12", correct: true },
+        ],
+      },
+      {
+        id: 10,
+        type: "mcq",
+        text: "Faktor persekutuan terbesar (FPB) dari 12 dan 18 adalah…",
+        explanation: "FPB(12,18) = 6.",
+        options: [
+          { id: 101, text: "3", correct: false },
+          { id: 102, text: "4", correct: false },
+          { id: 103, text: "6", correct: true },
+          { id: 104, text: "12", correct: false },
+        ],
+      },
+      {
+        id: 11,
+        type: "mcq",
+        text: "Manakah yang benar?",
+        media_url: "https://upload.wikimedia.org/wikipedia/commons/3/3a/Basic-math-illustration.png",
+        explanation: "3.210 < 3.310.",
+        options: [
+          { id: 111, text: "3.210 > 3.310", correct: false },
+          { id: 112, text: "3.210 < 3.310", correct: true },
+          { id: 113, text: "3.210 = 3.310", correct: false },
+          { id: 114, text: "Tidak diketahui", correct: false },
+        ],
+      },
+      {
+        id: 12,
+        type: "mcq",
+        text: "Hasil 925 + 75 adalah…",
+        explanation: "925 + 75 = 1.000.",
+        options: [
+          { id: 121, text: "900", correct: false },
+          { id: 122, text: "950", correct: false },
+          { id: 123, text: "1.000", correct: true },
+          { id: 124, text: "1.010", correct: false },
+        ],
+      },
+    ],
+  },
+];
+
+// ================ QUIZ PLAYER COMPONENT =====================
+function MediaPreview({ url }) {
+  if (!url) return null;
+  const isVideo = url.toLowerCase().endsWith(".mp4");
+  if (isVideo) {
+    return (
+      <video src={url} controls className="w-full rounded-xl" />
+    );
+  }
+  return <img src={url} alt="media" className="w-full rounded-xl" />;
+}
+
+function QuizPlayer({ quiz, onSubmit }) {
+  const [items, setItems] = useState([]);
+  const [idx, setIdx] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [deadline, setDeadline] = useState(() => Date.now() + quiz.duration_minutes * 60 * 1000);
+
+  // init paket acak sekali
+  useEffect(() => {
+    const picked = sample(quiz.questions, Math.min(10, quiz.questions.length)).map(q => ({
+      ...q,
+      options: shuffle(q.options),
+    }));
+    setItems(picked);
+    setDeadline(Date.now() + quiz.duration_minutes * 60 * 1000);
+  }, [quiz.id]);
+
+  const timer = useTimer(deadline, () => handleSubmit());
+
+  function selectOption(qid, oid) {
+    setAnswers(prev => ({ ...prev, [qid]: oid }));
+  }
+
+  function handleSubmit() {
+    // scoring
+    const total = items.length;
+    let correct = 0;
+    const detail = items.map(q => {
+      const selected = answers[q.id];
+      const correctOpt = q.options.find(o => o.correct);
+      const isCorrect = selected === correctOpt?.id;
+      if (isCorrect) correct++;
+      return {
+        question_id: q.id,
+        selected_option_id: selected || null,
+        correct_option_id: correctOpt?.id || null,
+        is_correct: isCorrect,
+        explanation: q.explanation || "",
+        text: q.text,
+        media_url: q.media_url,
+        options: q.options,
+      };
+    });
+    const score = Math.round((correct / total) * 100);
+    onSubmit({ score, total, correct, detail });
+  }
+
+  if (!items.length) return <div>Menyiapkan soal…</div>;
+
+  const q = items[idx];
+
+  return (
+    <div className="max-w-3xl mx-auto p-4">
+      <div className="flex items-center justify-between mb-3">
+        <div className="text-sm">Soal <b>{idx + 1}</b> / {items.length}</div>
+        <div className="font-semibold">⏳ {String(timer.mm).padStart(2, "0")}:{String(timer.ss).padStart(2, "0")}</div>
+      </div>
+
+      <div className="bg-white rounded-2xl shadow p-5 space-y-4">
+        <p className="text-lg font-semibold leading-relaxed">{q.text}</p>
+        <MediaPreview url={q.media_url} />
+        <ul className="space-y-2">
+          {q.options.map((opt) => (
+            <li key={opt.id}>
+              <button
+                onClick={() => selectOption(q.id, opt.id)}
+                className={
+                  "w-full text-left border rounded-xl p-3 transition " +
+                  (answers[q.id] === opt.id
+                    ? "bg-blue-50 border-blue-400"
+                    : "hover:bg-gray-50")
+                }
+              >
+                {opt.text}
+              </button>
+            </li>
+          ))}
+        </ul>
+
+        <div className="flex flex-wrap gap-2 pt-2">
+          <button
+            className="px-3 py-2 border rounded-lg"
+            disabled={idx === 0}
+            onClick={() => setIdx((i) => i - 1)}
+          >Sebelumnya</button>
+          {idx < items.length - 1 ? (
+            <button className="px-3 py-2 border rounded-lg" onClick={() => setIdx((i) => i + 1)}>Berikutnya</button>
+          ) : (
+            <button className="px-3 py-2 bg-blue-600 text-white rounded-lg" onClick={handleSubmit}>Kumpulkan</button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-1 pt-3">
+          {items.map((it, i) => (
+            <button
+              key={it.id}
+              className={
+                "w-9 h-9 text-sm rounded-full border " +
+                (i === idx ? "bg-blue-600 text-white" : answers[it.id] ? "bg-green-100" : "")
+              }
+              onClick={() => setIdx(i)}
+            >{i + 1}</button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ResultView({ result, showAnswerKey, onBack }) {
+  return (
+    <div className="max-w-3xl mx-auto p-4">
+      <div className="bg-white rounded-2xl shadow p-5 space-y-4">
+        <h2 className="text-xl font-bold">Hasil Ujian</h2>
+        <p className="text-lg">Skor: <b>{result.score}</b> dari 100 (Benar {result.correct}/{result.total})</p>
+        {showAnswerKey && (
+          <div className="space-y-3">
+            <h3 className="font-semibold">Pembahasan:</h3>
+            {result.detail.map((d, idx) => (
+              <div key={idx} className="border rounded-xl p-3">
+                <div className="font-medium mb-1">{idx + 1}. {d.text}</div>
+                {d.media_url && <MediaPreview url={d.media_url} />}
+                <div className="text-sm mt-2">
+                  Jawaban kamu: {d.selected_option_id ? (
+                    <b>{d.options.find(o => o.id === d.selected_option_id)?.text}</b>
+                  ) : (<i>kosong</i>)}
+                  <br />
+                  Kunci: <b>{d.options.find(o => o.id === d.correct_option_id)?.text}</b>
+                  <div className={"mt-1 " + (d.is_correct ? "text-green-600" : "text-red-600")}>{d.is_correct ? "Benar" : "Salah"}</div>
+                  {d.explanation && <div className="mt-2 text-gray-700">Penjelasan: {d.explanation}</div>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="pt-2">
+          <button className="px-3 py-2 border rounded-lg" onClick={onBack}>Kembali ke daftar</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ========================= MAIN APP ==========================
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [screen, setScreen] = useState("login"); // login | list | player | result
+  const [selectedQuiz, setSelectedQuiz] = useState(null);
+  const [result, setResult] = useState(null);
+
+  function doLogin(name) {
+    setUser({ ...MOCK_USER, name: name || MOCK_USER.name });
+    setScreen("list");
+  }
+
+  function startQuiz(q) {
+    setSelectedQuiz(q);
+    setScreen("player");
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-sky-50 to-indigo-50">
+      <header className="p-4 sticky top-0 backdrop-blur bg-white/60 border-b">
+        <div className="max-w-5xl mx-auto flex items-center justify-between">
+          <div className="font-extrabold text-lg">MPI SD Digital – Preview</div>
+          <div className="text-sm">{user ? `Halo, ${user.name}` : "Belum masuk"}</div>
+        </div>
+      </header>
+
+      {screen === "login" && <LoginView onSubmit={doLogin} />}
+      {screen === "list" && <QuizList onStart={startQuiz} />}
+      {screen === "player" && selectedQuiz && (
+        <QuizPlayer
+          quiz={selectedQuiz}
+          onSubmit={(r) => {
+            setResult(r);
+            setScreen("result");
+          }}
+        />
+      )}
+      {screen === "result" && (
+        <ResultView
+          result={result}
+          showAnswerKey={selectedQuiz?.show_answer_key}
+          onBack={() => setScreen("list")}
+        />
+      )}
+
+      <div className="max-w-5xl mx-auto p-4">
+        <CodeTabs />
+      </div>
+
+      <footer className="text-center p-6 text-xs text-gray-600">Design By Junid</footer>
+    </div>
+  );
+}
+
+function LoginView({ onSubmit }) {
+  const [name, setName] = useState("");
+  return (
+    <div className="max-w-md mx-auto mt-12 bg-white rounded-2xl shadow p-6">
+      <h2 className="text-xl font-bold mb-2">Masuk sebagai Siswa</h2>
+      <p className="text-sm text-gray-600 mb-4">Isi nama untuk pratinjau.</p>
+      <input
+        className="w-full border rounded-xl p-3 mb-3"
+        placeholder="Nama siswa"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <button className="w-full bg-blue-600 text-white rounded-xl p-3" onClick={() => onSubmit(name)}>Masuk</button>
+    </div>
+  );
+}
+
+function QuizList({ onStart }) {
+  return (
+    <div className="max-w-3xl mx-auto p-4">
+      <div className="grid gap-4 md:grid-cols-2">
+        {MOCK_QUIZZES.map((q) => (
+          <div key={q.id} className="bg-white rounded-2xl shadow p-5 flex flex-col">
+            <div className="text-sm uppercase tracking-wide text-gray-500">{q.subject}</div>
+            <div className="text-lg font-bold">{q.title}</div>
+            <div className="text-sm text-gray-600">Durasi: {q.duration_minutes} menit</div>
+            <div className="mt-4">
+              <button className="px-4 py-2 bg-indigo-600 text-white rounded-xl" onClick={() => onStart(q)}>Mulai</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ===================== CODE TABS (BACKEND) ===================
+function CodeBlock({ title, code, lang = "php" }) {
+  const ref = useRef(null);
+  function copy() {
+    navigator.clipboard.writeText(code);
+  }
+  return (
+    <div className="bg-white rounded-2xl shadow p-4">
+      <div className="flex items-center justify-between mb-2">
+        <div className="font-semibold">{title}</div>
+        <button className="text-sm px-2 py-1 border rounded-lg" onClick={copy}>Copy</button>
+      </div>
+      <pre className="overflow-x-auto text-xs leading-relaxed"><code>{code}</code></pre>
+    </div>
+  );
+}
+
+function CodeTabs() {
+  const [tab, setTab] = useState("routes");
+  const tabs = [
+    { id: "routes", label: "routes/api.php", code: ROUTES_API_PHP },
+    { id: "migration", label: "migration.php", code: MIGRATION_PHP },
+    { id: "models", label: "Models", code: MODELS_PHP },
+    { id: "controllers", label: "Controllers", code: CONTROLLERS_PHP },
+    { id: "seeder", label: "DatabaseSeeder.php", code: SEEDER_PHP },
+    { id: "notes", label: "Catatan Deploy", code: DEPLOY_NOTES },
+  ];
+  return (
+    <div className="mt-10">
+      <h2 className="text-xl font-bold mb-3">Kode Backend (Laravel) – Siap Tempel</h2>
+      <div className="flex flex-wrap gap-2 mb-3">
+        {tabs.map(t => (
+          <button key={t.id}
+            className={`px-3 py-2 rounded-xl border ${tab===t.id? 'bg-black text-white': ''}`}
+            onClick={()=>setTab(t.id)}
+          >{t.label}</button>
+        ))}
+      </div>
+      <CodeBlock title={tabs.find(t=>t.id===tab)?.label} code={tabs.find(t=>t.id===tab)?.code} />
+    </div>
+  );
+}
+
+// ====================== BACKEND SOURCE =======================
+const ROUTES_API_PHP = `<?php
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\QuizController;
+use App\Http\Controllers\AttemptController;
+
+Route::post('/auth/login', [AuthController::class, 'login']);
+
+Route::middleware('auth:sanctum')->group(function(){
+  Route::get('/quizzes', [QuizController::class, 'index']);
+  Route::post('/quizzes/{quiz}/start', [AttemptController::class, 'start']);
+  Route::post('/attempts/{attempt}/answers', [AttemptController::class, 'saveAnswer']);
+  Route::post('/attempts/{attempt}/submit', [AttemptController::class, 'submit']);
+  Route::get('/attempts/{attempt}', [AttemptController::class, 'show']);
+});
+?>`;
+
+const MIGRATION_PHP = `<?php
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration {
+  public function up(): void {
+    Schema::create('quizzes', function (Blueprint $t) {
+      $t->id();
+      $t->string('title');
+      $t->string('subject')->nullable();
+      $t->unsignedSmallInteger('duration_minutes')->default(60);
+      $t->boolean('is_active')->default(true);
+      $t->boolean('show_answer_key')->default(true);
+      $t->timestamps();
+    });
+
+    Schema::create('questions', function (Blueprint $t) {
+      $t->id();
+      $t->foreignId('quiz_id')->constrained()->cascadeOnDelete();
+      $t->enum('type', ['mcq','tf','short'])->default('mcq');
+      $t->text('text');
+      $t->string('media_url')->nullable();
+      $t->unsignedTinyInteger('difficulty')->nullable();
+      $t->timestamps();
+    });
+
+    Schema::create('options', function (Blueprint $t) {
+      $t->id();
+      $t->foreignId('question_id')->constrained()->cascadeOnDelete();
+      $t->char('label',1)->nullable();
+      $t->text('text');
+      $t->boolean('is_correct')->default(false);
+      $t->timestamps();
+    });
+
+    Schema::create('attempts', function (Blueprint $t) {
+      $t->id();
+      $t->foreignId('quiz_id')->constrained()->cascadeOnDelete();
+      $t->foreignId('user_id')->constrained()->cascadeOnDelete();
+      $t->timestamp('started_at')->nullable();
+      $t->timestamp('submitted_at')->nullable();
+      $t->unsignedSmallInteger('score')->nullable();
+      $t->json('order_payload')->nullable();
+      $t->timestamps();
+    });
+
+    Schema::create('answers', function (Blueprint $t) {
+      $t->id();
+      $t->foreignId('attempt_id')->constrained()->cascadeOnDelete();
+      $t->foreignId('question_id')->constrained()->cascadeOnDelete();
+      $t->foreignId('selected_option_id')->nullable()->constrained('options')->nullOnDelete();
+      $t->text('short_text')->nullable();
+      $t->boolean('is_correct')->nullable();
+      $t->timestamps();
+    });
+  }
+
+  public function down(): void {
+    Schema::dropIfExists('answers');
+    Schema::dropIfExists('attempts');
+    Schema::dropIfExists('options');
+    Schema::dropIfExists('questions');
+    Schema::dropIfExists('quizzes');
+  }
+};`;
+
+const MODELS_PHP = `<?php
+namespace App\Models;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class Quiz extends Model {
+  use HasFactory;
+  protected $fillable = ['title','subject','duration_minutes','is_active','show_answer_key'];
+  public function questions(){ return $this->hasMany(Question::class); }
+}
+
+class Question extends Model {
+  use HasFactory;
+  protected $fillable = ['quiz_id','type','text','media_url','difficulty'];
+  public function quiz(){ return $this->belongsTo(Quiz::class); }
+  public function options(){ return $this->hasMany(Option::class); }
+}
+
+class Option extends Model {
+  use HasFactory;
+  protected $fillable = ['question_id','label','text','is_correct'];
+  public function question(){ return $this->belongsTo(Question::class); }
+}
+
+class Attempt extends Model {
+  use HasFactory;
+  protected $fillable = ['quiz_id','user_id','started_at','submitted_at','score','order_payload'];
+  protected $casts = ['order_payload'=>'array','started_at'=>'datetime','submitted_at'=>'datetime'];
+  public function quiz(){ return $this->belongsTo(Quiz::class); }
+  public function user(){ return $this->belongsTo(User::class); }
+  public function answers(){ return $this->hasMany(Answer::class); }
+}
+
+class Answer extends Model {
+  use HasFactory;
+  protected $fillable = ['attempt_id','question_id','selected_option_id','short_text','is_correct'];
+  public function attempt(){ return $this->belongsTo(Attempt::class); }
+  public function question(){ return $this->belongsTo(Question::class); }
+}
+?>`;
+
+const CONTROLLERS_PHP = `<?php
+namespace App\Http\Controllers;
+
+use App\Models\{Quiz, Question, Option, Attempt, Answer};
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class AuthController extends Controller {
+  public function login(Request $req){
+    // Contoh minimal – ganti dengan validasi & Sanctum token
+    $user = \App\Models\User::firstOrCreate([
+      'email' => $req->email ?? 'demo@example.com'
+    ], ['name' => $req->name ?? 'Siswa Demo', 'password' => bcrypt('password')]);
+    $token = $user->createToken('api')->plainTextToken;
+    return response()->json(['token'=>$token,'user'=>$user]);
+  }
+}
+
+class QuizController extends Controller {
+  public function index(Request $req){
+    $quizzes = Quiz::where('is_active', true)->select('id','title','subject','duration_minutes','show_answer_key')->get();
+    return response()->json($quizzes);
+  }
+}
+
+class AttemptController extends Controller {
+  public function start(Request $req, Quiz $quiz){
+    $user = $req->user();
+    abort_unless($quiz->is_active, 403, 'Quiz nonaktif');
+
+    if (Attempt::where('quiz_id',$quiz->id)->where('user_id',$user->id)->whereNull('submitted_at')->exists()){
+      return response()->json(['message'=>'Attempt aktif sudah ada'], 409);
+    }
+
+    $questions = $quiz->questions()->with('options')->get();
+    $picked = $questions->shuffle()->take(10)->values();
+
+    $ordered = $picked->map(function($q){
+      return [
+        'question_id' => $q->id,
+        'option_ids'  => $q->options->shuffle()->values()->pluck('id'),
+      ];
+    });
+
+    $attempt = Attempt::create([
+      'quiz_id'=>$quiz->id,
+      'user_id'=>$user->id,
+      'started_at'=>now(),
+      'order_payload'=>$ordered,
+    ]);
+
+    $payload = $picked->map(function($q){
+      $opts = $q->options->shuffle()->values()->map(fn($o)=>['id'=>$o->id,'text'=>$o->text]);
+      return ['id'=>$q->id,'type'=>$q->type,'text'=>$q->text,'media_url'=>$q->media_url,'options'=>$opts];
+    });
+
+    return response()->json(['attempt_id'=>$attempt->id,'duration'=>$quiz->duration_minutes,'items'=>$payload]);
+  }
+
+  public function saveAnswer(Request $req, Attempt $attempt){
+    $user = $req->user();
+    abort_if($attempt->user_id !== $user->id, 403);
+    abort_if($attempt->submitted_at, 400, 'Sudah disubmit');
+
+    $data = $req->validate([
+      'question_id' => 'required|exists:questions,id',
+      'selected_option_id' => 'nullable|exists:options,id',
+      'short_text' => 'nullable|string'
+    ]);
+
+    $answer = Answer::updateOrCreate(
+      ['attempt_id'=>$attempt->id,'question_id'=>$data['question_id']],
+      ['selected_option_id'=>$data['selected_option_id'] ?? null,'short_text'=>$data['short_text'] ?? null]
+    );
+
+    return response()->json(['ok'=>true]);
+  }
+
+  public function submit(Request $req, Attempt $attempt){
+    $user = $req->user();
+    abort_if($attempt->user_id !== $user->id, 403);
+    abort_if($attempt->submitted_at, 400, 'Sudah disubmit');
+
+    // batas waktu
+    $quiz = $attempt->quiz;
+    if (now()->diffInMinutes($attempt->started_at) > $quiz->duration_minutes){
+      // tetap izinkan agar selesai, tapi tandai telat jika mau
+    }
+
+    DB::transaction(function() use ($attempt){
+      $answers = $attempt->answers()->get();
+      $qIds = $answers->pluck('question_id');
+      $questions = Question::with('options')->whereIn('id',$qIds)->get()->keyBy('id');
+
+      $correct = 0; $total = $answers->count();
+      foreach ($answers as $ans){
+        $q = $questions[$ans->question_id];
+        $correctOption = $q->options->firstWhere('is_correct', true);
+        $isCorrect = $ans->selected_option_id && $correctOption && $ans->selected_option_id == $correctOption->id;
+        $ans->is_correct = $isCorrect; $ans->save();
+        if ($isCorrect) $correct++;
+      }
+      $score = $total ? round($correct * 100 / $total) : 0;
+      $attempt->update(['submitted_at'=>now(),'score'=>$score]);
+    });
+
+    return $this->show($req, $attempt);
+  }
+
+  public function show(Request $req, Attempt $attempt){
+    $user = $req->user();
+    abort_if($attempt->user_id !== $user->id, 403);
+
+    $attempt->load(['quiz','answers.question.options']);
+    $detail = $attempt->answers->map(function($a){
+      $q = $a->question;
+      $correctOption = $q->options->firstWhere('is_correct', true);
+      return [
+        'question_id' => $q->id,
+        'text' => $q->text,
+        'media_url' => $q->media_url,
+        'selected_option_id' => $a->selected_option_id,
+        'correct_option_id' => $correctOption?->id,
+        'is_correct' => (bool)$a->is_correct,
+        'options' => $q->options->map(fn($o)=>['id'=>$o->id,'text'=>$o->text])
+      ];
+    });
+
+    return response()->json([
+      'attempt_id'=>$attempt->id,
+      'score'=>$attempt->score,
+      'quiz'=>[
+        'id'=>$attempt->quiz->id,
+        'title'=>$attempt->quiz->title,
+        'show_answer_key'=>$attempt->quiz->show_answer_key,
+      ],
+      'detail'=>$detail,
+    ]);
+  }
+}
+?>`;
+
+const SEEDER_PHP = `<?php
+namespace Database\Seeders;
+
+use Illuminate\Database\Seeder;
+use App\Models\{Quiz, Question, Option};
+
+class DatabaseSeeder extends Seeder {
+  public function run(): void {
+    $quiz = Quiz::create([
+      'title' => 'Matematika – Bilangan Cacah s.d. 10.000',
+      'subject' => 'Matematika',
+      'duration_minutes' => 60,
+      'show_answer_key' => true,
+    ]);
+
+    $items = [
+      ['Nilai tempat angka 7 pada bilangan 7.531 adalah…', [
+        ['Ribuan', true], ['Ratusan', false], ['Puluhan', false], ['Satuan', false]
+      ]],
+      ['Hasil 2.345 + 1.230 adalah…', [
+        ['3.575', true], ['3.475', false], ['3.585', false], ['3.735', false]
+      ]],
+      ['Hasil 4.000 − 875 adalah…', [
+        ['3.125', true], ['3.135', false], ['3.145', false], ['3.225', false]
+      ]],
+      ['Hasil 36 × 7 adalah…', [
+        ['252', true], ['246', false], ['256', false], ['262', false]
+      ]],
+      ['Hasil 144 ÷ 12 adalah…', [
+        ['12', true], ['10', false], ['11', false], ['13', false]
+      ]],
+    ];
+
+    foreach ($items as $idx => $it){
+      $q = Question::create([
+        'quiz_id'=>$quiz->id,
+        'type'=>'mcq',
+        'text'=>$it[0],
+      ]);
+      foreach ($it[1] as $i => $opt){
+        Option::create([
+          'question_id'=>$q->id,
+          'label'=>chr(65+$i),
+          'text'=>$opt[0],
+          'is_correct'=>$opt[1],
+        ]);
+      }
+    }
+  }
+}
+?>`;
+
+const DEPLOY_NOTES = `# Catatan Singkat Deploy (Jalur Laravel API + Frontend)
+
+1) Backend Laravel 12
+- composer create-project laravel/laravel mplearn
+- cd mplearn && composer require laravel/sanctum
+- php artisan vendor:publish --provider="Laravel\\Sanctum\\SanctumServiceProvider"
+- php artisan migrate
+- Tambahkan migration/model/controller sesuai file di tab ini
+- php artisan db:seed --class=DatabaseSeeder
+- Konfigurasi CORS untuk Frontend origin
+
+2) Endpoint Utama
+POST /auth/login {email, name}
+GET /quizzes
+POST /quizzes/{quiz}/start
+POST /attempts/{id}/answers
+POST /attempts/{id}/submit
+GET  /attempts/{id}
+
+3) Frontend
+- Bebas: React/Vite atau Next.js
+- Saat produksi, lakukan randomisasi dan timer berdasarkan data dari server (attempt.start)
+- Pastikan hanya 1 attempt aktif per siswa/quiz (server-side!)
+
+4) Media
+- Simpan gambar/MP4 di storage Laravel atau CDN; tampilkan via URL publik.
+
+5) Keamanan & Data Anak
+- Wajib HTTPS, password di-hash, logging minimal, batasi data pribadi.
+- Jangan pernah kirim kunci jawaban ke FE sebelum submit.
+
+6) Anti-Cheat Minimal
+- Randomisasi server-side, satu soal per halaman, waktu ketat, bank soal besar.
+`;
